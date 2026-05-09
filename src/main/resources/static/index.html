@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>五子棋</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; min-height: 100vh;
+    background: #2c3e50; font-family: "Microsoft YaHei", sans-serif;
+}
+h1 { color: #ecf0f1; margin-bottom: 10px; font-size: 28px; }
+#info {
+    color: #ecf0f1; font-size: 18px; margin-bottom: 12px;
+    height: 28px; line-height: 28px;
+}
+#board {
+    background: #d4a843; padding: 15px; border-radius: 6px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    cursor: pointer;
+}
+canvas { display: block; }
+.btn-group { margin-top: 16px; display: flex; gap: 12px; }
+.btn-group button {
+    padding: 10px 28px; font-size: 15px;
+    border: none; border-radius: 4px; cursor: pointer;
+    color: #fff; transition: background 0.2s;
+}
+#restart { background: #e74c3c; }
+#restart:hover { background: #c0392b; }
+.mode-btn { background: #3498db; }
+.mode-btn:hover { background: #2980b9; }
+.mode-btn.active { background: #1a6da3; box-shadow: inset 0 2px 4px rgba(0,0,0,0.3); }
+</style>
+</head>
+<body>
+<h1>五子棋</h1>
+<div id="info">当前：黑棋</div>
+<div id="board"><canvas id="canvas"></canvas></div>
+<div class="btn-group">
+    <button class="mode-btn active" id="modePvP">双人对战</button>
+    <button class="mode-btn" id="modePvE">人机对战</button>
+    <button id="restart">重新开始</button>
+</div>
+
+<script>
+const SIZE = 15;
+const CELL = 36;
+const PAD = 20;
+const R = CELL / 2 - 2;
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const info = document.getElementById("info");
+
+canvas.width = canvas.height = PAD * 2 + CELL * (SIZE - 1);
+
+let board, turn, over, aiMode = false, aiThinking = false;
+
+function init() {
+    board = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+    turn = 1; over = false; aiThinking = false;
+    info.textContent = "当前：黑棋";
+    draw();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#5a3e1b";
+    ctx.lineWidth = 1;
+    for (let i = 0; i < SIZE; i++) {
+        let p = PAD + i * CELL;
+        ctx.beginPath(); ctx.moveTo(PAD, p); ctx.lineTo(PAD + CELL * (SIZE - 1), p); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p, PAD); ctx.lineTo(p, PAD + CELL * (SIZE - 1)); ctx.stroke();
+    }
+    for (let r = 0; r < SIZE; r++)
+        for (let c = 0; c < SIZE; c++)
+            if (board[r][c]) drawPiece(r, c, board[r][c]);
+}
+
+function drawPiece(r, c, player) {
+    let x = PAD + c * CELL, y = PAD + r * CELL;
+    ctx.beginPath();
+    ctx.arc(x, y, R, 0, Math.PI * 2);
+    let g = ctx.createRadialGradient(x - 3, y - 3, 2, x, y, R);
+    if (player === 1) {
+        g.addColorStop(0, "#555"); g.addColorStop(1, "#000");
+    } else {
+        g.addColorStop(0, "#fff"); g.addColorStop(1, "#ccc");
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+}
+
+function checkWin(r, c, p) {
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (let [dr, dc] of dirs) {
+        let count = 1;
+        for (let d of [1, -1])
+            for (let i = 1; i < 5; i++) {
+                let nr = r + dr * i * d, nc = c + dc * i * d;
+                if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === p) count++;
+                else break;
+            }
+        if (count >= 5) return true;
+    }
+    return false;
+}
+
+// ===== AI 逻辑 =====
+const SCORES = { FIVE: 1000000, OPEN_FOUR: 100000, FOUR: 10000, OPEN_THREE: 5000, THREE: 500, OPEN_TWO: 200, TWO: 50 };
+
+function countLine(r, c, dr, dc, player) {
+    let count = 0, block = 0, i;
+    i = 1;
+    while (i < 6) {
+        let nr = r + dr * i, nc = c + dc * i;
+        if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) { block++; break; }
+        if (board[nr][nc] === player) count++;
+        else { if (board[nr][nc] !== 0) block++; break; }
+        i++;
+    }
+    i = 1;
+    while (i < 6) {
+        let nr = r - dr * i, nc = c - dc * i;
+        if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) { block++; break; }
+        if (board[nr][nc] === player) count++;
+        else { if (board[nr][nc] !== 0) block++; break; }
+        i++;
+    }
+    return { count, block };
+}
+
+function lineScore(r, c, dr, dc, player) {
+    let { count, block } = countLine(r, c, dr, dc, player);
+    if (count >= 4) return SCORES.FIVE;
+    if (count === 3) return block === 0 ? SCORES.OPEN_FOUR : block === 1 ? SCORES.FOUR : 0;
+    if (count === 2) return block === 0 ? SCORES.OPEN_THREE : block === 1 ? SCORES.THREE : 0;
+    if (count === 1) return block === 0 ? SCORES.OPEN_TWO : block === 1 ? SCORES.TWO : 0;
+    return 0;
+}
+
+function evalPoint(r, c, player) {
+    let score = 0;
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (let [dr, dc] of dirs) score += lineScore(r, c, dr, dc, player);
+    return score;
+}
+
+function aiMove() {
+    if (over) return;
+    let bestScore = -1, bestMoves = [];
+    for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+            if (board[r][c]) continue;
+            if (!hasNeighbor(r, c, 2)) continue;
+            let atk = evalPoint(r, c, 2);
+            let def = evalPoint(r, c, 1);
+            let score = atk * 1.1 + def;
+            if (score > bestScore) { bestScore = score; bestMoves = [[r, c]]; }
+            else if (score === bestScore) bestMoves.push([r, c]);
+        }
+    }
+    // 棋盘为空时下天元
+    if (bestMoves.length === 0) return [7, 7];
+    return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+}
+
+function hasNeighbor(r, c, dist) {
+    for (let dr = -dist; dr <= dist; dr++)
+        for (let dc = -dist; dc <= dist; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            let nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc]) return true;
+        }
+    return false;
+}
+
+function placeAndCheck(r, c) {
+    board[r][c] = turn;
+    draw();
+    if (checkWin(r, c, turn)) {
+        over = true;
+        info.textContent = (turn === 1 ? "黑棋" : "白棋") + " 获胜！";
+        return true;
+    }
+    if (board.flat().every(v => v !== 0)) {
+        over = true;
+        info.textContent = "平局！";
+        return true;
+    }
+    turn = turn === 1 ? 2 : 1;
+    info.textContent = "当前：" + (turn === 1 ? "黑棋" : "白棋");
+    return false;
+}
+
+// ===== 事件 =====
+canvas.addEventListener("click", function(e) {
+    if (over || aiThinking) return;
+    let rect = canvas.getBoundingClientRect();
+    let x = e.clientX - rect.left, y = e.clientY - rect.top;
+    let c = Math.round((x - PAD) / CELL);
+    let r = Math.round((y - PAD) / CELL);
+    if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || board[r][c]) return;
+
+    placeAndCheck(r, c);
+
+    // AI 回应
+    if (aiMode && !over && turn === 2) {
+        aiThinking = true;
+        info.textContent = "AI 思考中...";
+        setTimeout(() => {
+            let [ar, ac] = aiMove();
+            placeAndCheck(ar, ac);
+            aiThinking = false;
+        }, 200);
+    }
+});
+
+function setMode(mode) {
+    aiMode = mode === "ai";
+    document.getElementById("modePvP").classList.toggle("active", !aiMode);
+    document.getElementById("modePvE").classList.toggle("active", aiMode);
+    init();
+}
+
+document.getElementById("modePvP").addEventListener("click", () => setMode("pvp"));
+document.getElementById("modePvE").addEventListener("click", () => setMode("ai"));
+document.getElementById("restart").addEventListener("click", init);
+
+init();
+</script>
+</body>
+</html>

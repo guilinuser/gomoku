@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mvn spring-boot:run -q)",
+      "Bash(curl -s http://localhost:8080/)",
+      "Bash(curl -s http://localhost:8080/api/status)",
+      "Bash(java *)",
+      "Bash(pkill -f \"spring-boot:run\")"
+    ]
+  }
+}
